@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DeFi Yield Optimizer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap');
+        body { font-family: 'JetBrains Mono', monospace; background: #0a0a0f; color: #e2e8f0; }
+        .glow { box-shadow: 0 0 20px rgba(56, 189, 248, 0.15); }
+        .chain-eth { color: #627EEA; }
+        .chain-bsc { color: #F3BA2F; }
+        .chain-avax { color: #E84142; }
+        .chain-arb { color: #28A0F0; }
+        .chain-opt { color: #FF0420; }
+        .apy-up { color: #4ade80; }
+        .apy-down { color: #f87171; }
+        .risk-1,.risk-2 { color: #4ade80; }
+        .risk-3,.risk-4 { color: #facc15; }
+        .risk-5,.risk-6 { color: #fb923c; }
+        .risk-7,.risk-8,.risk-9,.risk-10 { color: #f87171; }
+        .pulse { animation: pulse 2s infinite; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .card { background: linear-gradient(135deg, #111827 0%, #1e1b4b 100%); border: 1px solid #1e293b; }
+        .card:hover { border-color: #3b82f6; }
+        .tab-active { background: #1e40af; color: white; }
+        .progress-bar { background: linear-gradient(90deg, #3b82f6, #8b5cf6); }
+    </style>
+</head>
+<body class="min-h-screen">
+    <div class="container mx-auto px-4 py-6 max-w-7xl">
+        <!-- Header -->
+        <div class="flex items-center justify-between mb-8">
+            <div>
+                <h1 class="text-3xl font-bold bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent">
+                    ⚡ DeFi Yield Optimizer
+                </h1>
+                <p class="text-gray-500 text-sm mt-1">Auto-rebalancing portfolio based on real-time APY</p>
+            </div>
+            <div class="flex items-center gap-4">
+                <div id="status" class="flex items-center gap-2 text-sm">
+                    <span class="w-2 h-2 rounded-full bg-green-500 pulse"></span>
+                    <span class="text-gray-400">Live</span>
+                </div>
+                <button onclick="refreshData()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-semibold transition">
+                    ↻ Refresh
+                </button>
+            </div>
+        </div>
+
+        <!-- Stats Row -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+            <div class="card rounded-xl p-4">
+                <div class="text-gray-500 text-xs uppercase tracking-wide">Portfolio Value</div>
+                <div id="portfolio-value" class="text-2xl font-bold text-white mt-1">$50,000</div>
+            </div>
+            <div class="card rounded-xl p-4">
+                <div class="text-gray-500 text-xs uppercase tracking-wide">Best APY</div>
+                <div id="best-apy" class="text-2xl font-bold text-green-400 mt-1">--</div>
+            </div>
+            <div class="card rounded-xl p-4">
+                <div class="text-gray-500 text-xs uppercase tracking-wide">Weighted APY</div>
+                <div id="weighted-apy" class="text-2xl font-bold text-blue-400 mt-1">--</div>
+            </div>
+            <div class="card rounded-xl p-4">
+                <div class="text-gray-500 text-xs uppercase tracking-wide">Rebalances</div>
+                <div id="rebalance-count" class="text-2xl font-bold text-purple-400 mt-1">0</div>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="card rounded-xl p-4 mb-8">
+            <div class="flex flex-wrap items-center gap-6">
+                <div class="flex-1 min-w-[200px]">
+                    <label class="text-xs text-gray-500 uppercase">Risk Tolerance: <span id="risk-val">5</span></label>
+                    <input type="range" id="risk-slider" min="1" max="10" value="5" 
+                        class="w-full mt-1 accent-blue-500" oninput="document.getElementById('risk-val').textContent=this.value">
+                </div>
+                <div class="flex-1 min-w-[200px]">
+                    <label class="text-xs text-gray-500 uppercase">Target APY: <span id="target-val">10</span>%</label>
+                    <input type="range" id="target-slider" min="1" max="50" value="10" 
+                        class="w-full mt-1 accent-purple-500" oninput="document.getElementById('target-val').textContent=this.value">
+                </div>
+                <button onclick="optimize()" class="px-6 py-3 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 rounded-lg font-bold text-sm transition">
+                    ⚡ Optimize Portfolio
+                </button>
+                <button onclick="rebalance()" class="px-6 py-3 bg-green-600 hover:bg-green-700 rounded-lg font-bold text-sm transition">
+                    🔄 Rebalance
+                </button>
+            </div>
+        </div>
+
+        <!-- Main Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+            <!-- Portfolio Allocation -->
+            <div class="lg:col-span-2 card rounded-xl p-6">
+                <h2 class="text-lg font-bold mb-4">📊 Portfolio Allocation</h2>
+                <div class="flex flex-col md:flex-row gap-6">
+                    <div class="flex-1">
+                        <canvas id="allocChart" width="300" height="300"></canvas>
+                    </div>
+                    <div id="alloc-list" class="flex-1 space-y-2">
+                        <div class="text-gray-500 text-sm">Click "Optimize Portfolio" to generate allocation</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Chain Distribution -->
+            <div class="card rounded-xl p-6">
+                <h2 class="text-lg font-bold mb-4">🔗 By Chain</h2>
+                <div id="chain-list" class="space-y-3">
+                    <div class="text-gray-500 text-sm">Loading...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Protocol Table -->
+        <div class="card rounded-xl p-6 mb-8">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-bold">🏆 Top Protocols by APY</h2>
+                <div class="flex gap-2">
+                    <button onclick="setFilter('all')" class="tab-active px-3 py-1 rounded text-xs" id="tab-all">All</button>
+                    <button onclick="setFilter('Lending')" class="px-3 py-1 rounded text-xs bg-gray-800" id="tab-lending">Lending</button>
+                    <button onclick="setFilter('Staking')" class="px-3 py-1 rounded text-xs bg-gray-800" id="tab-staking">Staking</button>
+                    <button onclick="setFilter('DEX LP')" class="px-3 py-1 rounded text-xs bg-gray-800" id="tab-dex">DEX LP</button>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="text-gray-500 text-xs uppercase border-b border-gray-800">
+                            <th class="text-left py-2 px-3">#</th>
+                            <th class="text-left py-2 px-3">Protocol</th>
+                            <th class="text-left py-2 px-3">Chain</th>
+                            <th class="text-left py-2 px-3">Category</th>
+                            <th class="text-right py-2 px-3">APY</th>
+                            <th class="text-right py-2 px-3">24h</th>
+                            <th class="text-right py-2 px-3">TVL</th>
+                            <th class="text-center py-2 px-3">Risk</th>
+                        </tr>
+                    </thead>
+                    <tbody id="protocol-table">
+                        <tr><td colspan="8" class="text-center py-4 text-gray-500">Loading...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Rebalance Signals -->
+        <div id="signals-section" class="card rounded-xl p-6 hidden">
+            <h2 class="text-lg font-bold mb-4">🔔 Rebalance Signals</h2>
+            <div id="signals-list" class="space-y-2"></div>
+        </div>
+    </div>
+
+    <script>
+        let allProtocols = {};
+        let currentFilter = 'all';
+        let allocChart = null;
+
+        const API = window.location.origin;
+
+        async function fetchJSON(url) {
+            const r = await fetch(API + url);
+            return r.json();
+        }
+
+        function formatTVL(n) {
+            if (n >= 1e9) return `$${(n/1e9).toFixed(1)}B`;
+            if (n >= 1e6) return `$${(n/1e6).toFixed(0)}M`;
+            return `$${(n/1e3).toFixed(0)}K`;
+        }
+
+        function chainClass(chain) {
+            const map = { 'Ethereum': 'chain-eth', 'BSC': 'chain-bsc', 'Avalanche': 'chain-avax', 'Arbitrum': 'chain-arb', 'Optimism': 'chain-opt' };
+            return map[chain] || 'text-gray-400';
+        }
+
+        function renderTable(protocols) {
+            const sorted = Object.values(protocols).sort((a, b) => b.apy - a.apy);
+            const filtered = currentFilter === 'all' ? sorted : sorted.filter(p => p.category === currentFilter);
+            
+            const tbody = document.getElementById('protocol-table');
+            tbody.innerHTML = filtered.map((p, i) => `
+                <tr class="border-b border-gray-800/50 hover:bg-gray-800/30 transition">
+                    <td class="py-2 px-3 text-gray-500">${i + 1}</td>
+                    <td class="py-2 px-3 font-semibold">${p.name}</td>
+                    <td class="py-2 px-3 ${chainClass(p.chain)}">${p.chain}</td>
+                    <td class="py-2 px-3 text-gray-400">${p.category}</td>
+                    <td class="py-2 px-3 text-right font-bold text-green-400">${p.apy.toFixed(2)}%</td>
+                    <td class="py-2 px-3 text-right ${p.apy_change_24h >= 0 ? 'apy-up' : 'apy-down'}">${p.apy_change_24h >= 0 ? '+' : ''}${p.apy_change_24h.toFixed(2)}%</td>
+                    <td class="py-2 px-3 text-right text-gray-400">${formatTVL(p.tvl)}</td>
+                    <td class="py-2 px-3 text-center risk-${p.risk_score}">${p.risk_score}/10</td>
+                </tr>
+            `).join('');
+        }
+
+        function renderChains(chains) {
+            const list = document.getElementById('chain-list');
+            const sorted = Object.entries(chains).sort((a, b) => b[1].avg_apy - a[1].avg_apy);
+            list.innerHTML = sorted.map(([chain, data]) => `
+                <div class="flex items-center justify-between p-2 bg-gray-800/30 rounded-lg">
+                    <div>
+                        <span class="${chainClass(chain)} font-semibold">${chain}</span>
+                        <span class="text-gray-500 text-xs ml-2">${data.protocols} protocols</span>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-green-400 font-bold">${data.avg_apy.toFixed(1)}%</div>
+                        <div class="text-gray-500 text-xs">${formatTVL(data.total_tvl)}</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderAllocations(alloc) {
+            const list = document.getElementById('alloc-list');
+            const entries = Object.entries(alloc).sort((a, b) => b[1].weight - a[1].weight);
+            
+            list.innerHTML = entries.map(([pid, a]) => `
+                <div class="flex items-center justify-between p-2 bg-gray-800/30 rounded-lg">
+                    <div>
+                        <span class="font-semibold">${a.name}</span>
+                        <span class="text-gray-500 text-xs ml-1">${a.chain}</span>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-blue-400 font-bold">${a.weight.toFixed(1)}%</div>
+                        <div class="text-green-400 text-xs">${a.apy.toFixed(1)}% APY</div>
+                        <div class="text-gray-500 text-xs">+$${a.expected_yield.toFixed(0)}/yr</div>
+                    </div>
+                </div>
+            `).join('');
+
+            // Update chart
+            const labels = entries.map(([_, a]) => a.name);
+            const weights = entries.map(([_, a]) => a.weight);
+            const colors = ['#3b82f6', '#8b5cf6', '#06b6d4', '#10b981', '#f59e0b'];
+
+            if (allocChart) allocChart.destroy();
+            allocChart = new Chart(document.getElementById('allocChart'), {
+                type: 'doughnut',
+                data: {
+                    labels,
+                    datasets: [{ data: weights, backgroundColor: colors, borderWidth: 0 }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 11 } } }
+                    },
+                    cutout: '60%'
+                }
+            });
+
+            // Update stats
+            const totalExpected = entries.reduce((sum, [_, a]) => sum + a.expected_yield, 0);
+            const weightedApy = entries.reduce((sum, [_, a]) => sum + a.apy * a.weight / 100, 0);
+            const bestApy = Math.max(...entries.map(([_, a]) => a.apy));
+            
+            document.getElementById('best-apy').textContent = bestApy.toFixed(1) + '%';
+            document.getElementById('weighted-apy').textContent = weightedApy.toFixed(2) + '%';
+        }
+
+        function setFilter(filter) {
+            currentFilter = filter;
+            document.querySelectorAll('[id^="tab-"]').forEach(el => {
+                el.classList.remove('tab-active');
+                el.classList.add('bg-gray-800');
+            });
+            document.getElementById('tab-' + (filter === 'DEX LP' ? 'dex' : filter.toLowerCase())).classList.add('tab-active');
+            document.getElementById('tab-' + (filter === 'DEX LP' ? 'dex' : filter.toLowerCase())).classList.remove('bg-gray-800');
+            renderTable(allProtocols);
+        }
+
+        async function refreshData() {
+            const [protocols, chains, top, portfolio] = await Promise.all([
+                fetchJSON('/api/protocols'),
+                fetchJSON('/api/chains'),
+                fetchJSON('/api/top'),
+                fetchJSON('/api/portfolio')
+            ]);
+            
+            allProtocols = protocols;
+            renderTable(protocols);
+            renderChains(chains);
+            
+            if (portfolio.allocations && Object.keys(portfolio.allocations).length > 0) {
+                renderAllocations(portfolio.allocations);
+            }
+            
+            document.getElementById('rebalance-count').textContent = portfolio.rebalance_count || 0;
+            document.getElementById('portfolio-value').textContent = '$' + (portfolio.total_value || 50000).toLocaleString();
+
+            // Check rebalance signals
+            const signals = await fetchJSON('/api/rebalance-check');
+            if (signals.needed && signals.signals) {
+                document.getElementById('signals-section').classList.remove('hidden');
+                document.getElementById('signals-list').innerHTML = signals.signals.map(s => `
+                    <div class="flex items-center justify-between p-2 bg-yellow-900/30 border border-yellow-700/50 rounded-lg">
+                        <span class="font-semibold">${s.protocol}</span>
+                        <span class="${s.change >= 0 ? 'apy-up' : 'apy-down'}">${s.old_apy}% → ${s.new_apy}% (${s.change >= 0 ? '+' : ''}${s.change}%)</span>
+                    </div>
+                `).join('');
+            }
+        }
+
+        async function optimize() {
+            const risk = document.getElementById('risk-slider').value;
+            const target = document.getElementById('target-slider').value;
+            const alloc = await fetchJSON(`/api/optimize?risk=${risk}&target=${target}`);
+            renderAllocations(alloc);
+        }
+
+        async function rebalance() {
+            const risk = document.getElementById('risk-slider').value;
+            const target = document.getElementById('target-slider').value;
+            const result = await fetch(API + '/api/rebalance', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ risk_tolerance: parseInt(risk), target_apy: parseInt(target) })
+            });
+            const data = await result.json();
+            renderAllocations(data.portfolio.allocations);
+            document.getElementById('rebalance-count').textContent = data.portfolio.rebalance_count;
+            document.getElementById('signals-section').classList.add('hidden');
+        }
+
+        // Auto-refresh every 30 seconds
+        refreshData();
+        setInterval(refreshData, 30000);
+    </script>
+</body>
+</html>
